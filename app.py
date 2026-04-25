@@ -41,7 +41,7 @@ import html
 # CONFIGURACIÓN GENERAL
 # =============================
 
-APP_NAME = "MAP-app Data Portal"
+APP_NAME = "File Sharing Data Portal"
 SECRET_KEY = "CAMBIA_ESTA_LLAVE_SECRETA_POR_UNA_MUY_LARGA"
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "portal.db"
