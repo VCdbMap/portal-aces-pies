@@ -1,34 +1,38 @@
 """
-Portal básico ACES & PIES
-Autor: ChatGPT
+Portal básico ACES & PIES / MAP-app Data Portal
 
 Qué hace:
 - Login con usuario y contraseña
 - Panel para clientes
-- Descarga controlada de archivos ACES, PIES e IMAGES
+- Descarga controlada de archivos ACES, PIES, IMAGES, CSV, EXCEL, notas, etc.
 - Panel admin para ver clientes y subir archivos manualmente
+- Gestión de usuarios/clientes:
+  - Crear cliente
+  - Editar empresa / usuario / rol / estatus
+  - Cambiar contraseña
+  - Activar / desactivar cliente
+  - Eliminar cliente y sus archivos
 - Todo en un solo archivo Python
 - Usa SQLite local
 
 Instalación:
-1) Crear carpeta del proyecto, por ejemplo: Portal_ACES_PIES
-2) Guardar este archivo como: app.py
-3) Instalar dependencias:
-   pip install fastapi uvicorn python-multipart jinja2 itsdangerous passlib[bcrypt]
-4) Ejecutar:
+1) Guardar este archivo como: app.py
+2) Instalar dependencias:
+   pip install fastapi uvicorn python-multipart itsdangerous
+3) Ejecutar local:
    uvicorn app:app --reload
-5) Abrir en navegador:
+4) Abrir:
    http://127.0.0.1:8000
 
 Usuario admin inicial:
 - usuario: admin
-- contraseña: admin123
+- contraseña: Garanti12#
 
 IMPORTANTE:
-Cambia la contraseña del admin antes de usarlo con clientes reales.
+Si ya existe portal.db, el usuario admin inicial NO se vuelve a crear.
+Si quieres reiniciar la base local, borra portal.db y vuelve a ejecutar.
 """
 
-import os
 import sqlite3
 import shutil
 from datetime import datetime
@@ -46,7 +50,7 @@ import secrets
 # CONFIGURACIÓN GENERAL
 # =============================
 
-APP_NAME = "GARANTI Data Portal"
+APP_NAME = "MAP-app Data Portal"
 SECRET_KEY = "CAMBIA_ESTA_LLAVE_SECRETA_POR_UNA_MUY_LARGA"
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "portal.db"
@@ -55,7 +59,6 @@ STATIC_DIR = BASE_DIR / "static"
 
 DATA_DIR.mkdir(exist_ok=True)
 STATIC_DIR.mkdir(exist_ok=True)
-
 
 app = FastAPI(title=APP_NAME)
 app.add_middleware(SessionMiddleware, secret_key=SECRET_KEY)
@@ -99,7 +102,7 @@ def page(title: str, body: str) -> HTMLResponse:
                 margin-left: 16px;
             }}
             .container {{
-                max-width: 1100px;
+                max-width: 1150px;
                 margin: 32px auto;
                 padding: 0 20px;
             }}
@@ -127,16 +130,19 @@ def page(title: str, body: str) -> HTMLResponse:
                 background: #2563eb;
                 color: white;
                 border: none;
-                padding: 11px 16px;
+                padding: 10px 13px;
                 border-radius: 8px;
                 cursor: pointer;
                 text-decoration: none;
                 display: inline-block;
                 font-size: 14px;
+                margin: 2px;
             }}
             .btn-secondary {{ background: #374151; }}
             .btn-green {{ background: #059669; }}
             .btn-red {{ background: #dc2626; }}
+            .btn-orange {{ background: #d97706; }}
+            .btn-purple {{ background: #7c3aed; }}
             table {{
                 width: 100%;
                 border-collapse: collapse;
@@ -147,6 +153,7 @@ def page(title: str, body: str) -> HTMLResponse:
                 border-bottom: 1px solid #e5e7eb;
                 text-align: left;
                 font-size: 14px;
+                vertical-align: middle;
             }}
             th {{ background: #f9fafb; }}
             .muted {{ color: #6b7280; font-size: 14px; }}
@@ -159,9 +166,29 @@ def page(title: str, body: str) -> HTMLResponse:
                 font-size: 12px;
                 font-weight: bold;
             }}
+            .badge-green {{ background: #dcfce7; color: #166534; }}
+            .badge-red {{ background: #fee2e2; color: #991b1b; }}
             .login-box {{
                 max-width: 420px;
                 margin: 80px auto;
+            }}
+            .actions {{
+                display: flex;
+                flex-wrap: wrap;
+                gap: 4px;
+                align-items: center;
+            }}
+            .actions form {{
+                display: inline;
+                margin: 0;
+            }}
+            .warning {{
+                background: #fff7ed;
+                border: 1px solid #fed7aa;
+                color: #9a3412;
+                padding: 12px;
+                border-radius: 10px;
+                margin-bottom: 16px;
             }}
         </style>
     </head>
@@ -180,6 +207,17 @@ def page(title: str, body: str) -> HTMLResponse:
     </html>
     """
     return HTMLResponse(html)
+
+
+def error_page(message: str, back_url: str = "/admin") -> HTMLResponse:
+    body = f"""
+    <div class="card">
+        <h2>Error</h2>
+        <p>{message}</p>
+        <a class="btn" href="{back_url}">Regresar</a>
+    </div>
+    """
+    return page("Error", body)
 
 
 # =============================
@@ -257,9 +295,9 @@ def init_db():
             VALUES (?, ?, ?, ?, ?, ?)
         """, (
             "admin",
-            hash_password("admin123"),
+            hash_password("Garanti12#"),
             "admin",
-            "Garantía en Autopartes",
+            "MAP-app",
             1,
             datetime.now().isoformat(timespec="seconds")
         ))
@@ -427,15 +465,42 @@ def admin_panel(request: Request):
 
     rows = ""
     for u in users:
+        status_badge = (
+            '<span class="badge badge-green">Activo</span>'
+            if u["active"] else
+            '<span class="badge badge-red">Inactivo</span>'
+        )
+
+        delete_button = ""
+        if u["role"] != "admin":
+            delete_button = f"""
+            <form method="post" action="/admin/user/{u['id']}/delete"
+                  onsubmit="return confirm('¿Seguro que deseas eliminar este cliente? Se eliminarán también sus archivos. Esta acción no se puede deshacer.')">
+                <button class="btn btn-red" type="submit">Eliminar</button>
+            </form>
+            """
+
+        toggle_text = "Desactivar" if u["active"] else "Activar"
+        toggle_class = "btn-orange" if u["active"] else "btn-green"
+
         rows += f"""
         <tr>
             <td>{u['id']}</td>
             <td>{u['company_name']}</td>
             <td>{u['username']}</td>
             <td>{u['role']}</td>
-            <td>{'Activo' if u['active'] else 'Inactivo'}</td>
+            <td>{status_badge}</td>
             <td>
-                <a class="btn" href="/admin/client/{u['id']}">Administrar archivos</a>
+                <div class="actions">
+                    <a class="btn" href="/admin/client/{u['id']}">Archivos</a>
+                    <a class="btn btn-secondary" href="/admin/user/{u['id']}/edit">Editar</a>
+                    <a class="btn btn-purple" href="/admin/user/{u['id']}/password">Contraseña</a>
+                    <form method="post" action="/admin/user/{u['id']}/toggle-active"
+                          onsubmit="return confirm('¿Confirmas cambiar el estatus de este usuario?')">
+                        <button class="btn {toggle_class}" type="submit">{toggle_text}</button>
+                    </form>
+                    {delete_button}
+                </div>
             </td>
         </tr>
         """
@@ -499,6 +564,10 @@ def create_client(
     password: str = Form(...)
 ):
     require_admin(request)
+
+    if len(password.strip()) < 8:
+        return error_page("La contraseña debe tener mínimo 8 caracteres.", "/admin/new-client")
+
     conn = get_conn()
     try:
         cur = conn.cursor()
@@ -518,17 +587,227 @@ def create_client(
         (DATA_DIR / str(client_id)).mkdir(exist_ok=True)
     except sqlite3.IntegrityError:
         conn.close()
-        body = """
-        <div class="card">
-            <h2>Error</h2>
-            <p>Ese usuario ya existe. Usa otro nombre de usuario.</p>
-            <a class="btn" href="/admin/new-client">Regresar</a>
-        </div>
-        """
-        return page("Error", body)
+        return error_page("Ese usuario ya existe. Usa otro nombre de usuario.", "/admin/new-client")
+
     conn.close()
     return RedirectResponse("/admin", status_code=302)
 
+
+# =============================
+# GESTIÓN DE USUARIOS / CLIENTES
+# =============================
+
+@app.get("/admin/user/{user_id}/edit", response_class=HTMLResponse)
+def edit_user_form(request: Request, user_id: int):
+    require_admin(request)
+    conn = get_conn()
+    user_to_edit = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    conn.close()
+
+    if not user_to_edit:
+        raise HTTPException(status_code=404, detail="Usuario no encontrado")
+
+    role_options = ""
+    for role in ["client", "admin"]:
+        selected = "selected" if user_to_edit["role"] == role else ""
+        role_options += f'<option value="{role}" {selected}>{role}</option>'
+
+    active_yes = "selected" if user_to_edit["active"] == 1 else ""
+    active_no = "selected" if user_to_edit["active"] == 0 else ""
+
+    body = f"""
+    <div class="card">
+        <h2>Editar usuario / cliente</h2>
+        <form method="post" action="/admin/user/{user_id}/edit">
+            <label>Nombre de empresa</label>
+            <input type="text" name="company_name" value="{user_to_edit['company_name']}" required>
+
+            <label>Usuario</label>
+            <input type="text" name="username" value="{user_to_edit['username']}" required>
+
+            <label>Rol</label>
+            <select name="role" required>
+                {role_options}
+            </select>
+
+            <label>Estatus</label>
+            <select name="active" required>
+                <option value="1" {active_yes}>Activo</option>
+                <option value="0" {active_no}>Inactivo</option>
+            </select>
+
+            <button type="submit">Guardar cambios</button>
+            <a class="btn btn-secondary" href="/admin">Regresar</a>
+        </form>
+    </div>
+    """
+    return page("Editar usuario", body)
+
+
+@app.post("/admin/user/{user_id}/edit")
+def edit_user(
+    request: Request,
+    user_id: int,
+    company_name: str = Form(...),
+    username: str = Form(...),
+    role: str = Form(...),
+    active: int = Form(...)
+):
+    current_admin = require_admin(request)
+
+    if role not in ["admin", "client"]:
+        return error_page("Rol inválido.", f"/admin/user/{user_id}/edit")
+
+    conn = get_conn()
+    user_to_edit = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    if not user_to_edit:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Usuario no encontrado")
+
+    # Evita que el admin actual se quite a sí mismo el rol admin o se desactive solo.
+    if user_id == current_admin["id"] and (role != "admin" or int(active) != 1):
+        conn.close()
+        return error_page("No puedes quitarte el rol admin ni desactivarte a ti mismo.", f"/admin/user/{user_id}/edit")
+
+    try:
+        conn.execute("""
+            UPDATE users
+            SET company_name = ?, username = ?, role = ?, active = ?
+            WHERE id = ?
+        """, (
+            company_name.strip(),
+            username.strip(),
+            role,
+            int(active),
+            user_id
+        ))
+        conn.commit()
+    except sqlite3.IntegrityError:
+        conn.close()
+        return error_page("Ese nombre de usuario ya existe. Usa otro.", f"/admin/user/{user_id}/edit")
+
+    conn.close()
+    return RedirectResponse("/admin", status_code=302)
+
+
+@app.get("/admin/user/{user_id}/password", response_class=HTMLResponse)
+def change_password_form(request: Request, user_id: int):
+    require_admin(request)
+    conn = get_conn()
+    user_to_edit = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    conn.close()
+
+    if not user_to_edit:
+        raise HTTPException(status_code=404, detail="Usuario no encontrado")
+
+    body = f"""
+    <div class="card">
+        <h2>Cambiar contraseña</h2>
+        <p class="muted">Usuario: <strong>{user_to_edit['username']}</strong> | Empresa: <strong>{user_to_edit['company_name']}</strong></p>
+        <form method="post" action="/admin/user/{user_id}/password">
+            <label>Nueva contraseña</label>
+            <input type="text" name="new_password" minlength="8" required>
+
+            <label>Confirmar nueva contraseña</label>
+            <input type="text" name="confirm_password" minlength="8" required>
+
+            <button type="submit">Actualizar contraseña</button>
+            <a class="btn btn-secondary" href="/admin">Regresar</a>
+        </form>
+    </div>
+    """
+    return page("Cambiar contraseña", body)
+
+
+@app.post("/admin/user/{user_id}/password")
+def change_password(
+    request: Request,
+    user_id: int,
+    new_password: str = Form(...),
+    confirm_password: str = Form(...)
+):
+    require_admin(request)
+
+    new_password = new_password.strip()
+    confirm_password = confirm_password.strip()
+
+    if new_password != confirm_password:
+        return error_page("Las contraseñas no coinciden.", f"/admin/user/{user_id}/password")
+
+    if len(new_password) < 8:
+        return error_page("La contraseña debe tener mínimo 8 caracteres.", f"/admin/user/{user_id}/password")
+
+    conn = get_conn()
+    user_to_edit = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    if not user_to_edit:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Usuario no encontrado")
+
+    conn.execute(
+        "UPDATE users SET password_hash = ? WHERE id = ?",
+        (hash_password(new_password), user_id)
+    )
+    conn.commit()
+    conn.close()
+
+    return RedirectResponse("/admin", status_code=302)
+
+
+@app.post("/admin/user/{user_id}/toggle-active")
+def toggle_active(request: Request, user_id: int):
+    current_admin = require_admin(request)
+
+    if user_id == current_admin["id"]:
+        return error_page("No puedes desactivarte a ti mismo.", "/admin")
+
+    conn = get_conn()
+    user_to_edit = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    if not user_to_edit:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Usuario no encontrado")
+
+    new_status = 0 if user_to_edit["active"] == 1 else 1
+    conn.execute("UPDATE users SET active = ? WHERE id = ?", (new_status, user_id))
+    conn.commit()
+    conn.close()
+
+    return RedirectResponse("/admin", status_code=302)
+
+
+@app.post("/admin/user/{user_id}/delete")
+def delete_user(request: Request, user_id: int):
+    current_admin = require_admin(request)
+
+    if user_id == current_admin["id"]:
+        return error_page("No puedes eliminar tu propio usuario.", "/admin")
+
+    conn = get_conn()
+    user_to_delete = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    if not user_to_delete:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Usuario no encontrado")
+
+    if user_to_delete["role"] == "admin":
+        conn.close()
+        return error_page("Por seguridad, no se permite eliminar usuarios admin desde este botón. Primero cambia el rol a client si realmente deseas eliminarlo.", "/admin")
+
+    # Elimina registros de archivos en DB.
+    conn.execute("DELETE FROM files WHERE user_id = ?", (user_id,))
+    conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+    conn.commit()
+    conn.close()
+
+    # Elimina carpeta física del cliente.
+    client_dir = DATA_DIR / str(user_id)
+    if client_dir.exists() and client_dir.is_dir():
+        shutil.rmtree(client_dir, ignore_errors=True)
+
+    return RedirectResponse("/admin", status_code=302)
+
+
+# =============================
+# ARCHIVOS POR CLIENTE
+# =============================
 
 @app.get("/admin/client/{client_id}", response_class=HTMLResponse)
 def client_files(request: Request, client_id: int):
@@ -566,6 +845,8 @@ def client_files(request: Request, client_id: int):
         <h2>Archivos de {client['company_name']}</h2>
         <p class="muted">Usuario: {client['username']}</p>
         <a class="btn btn-secondary" href="/admin">Regresar</a>
+        <a class="btn btn-purple" href="/admin/user/{client_id}/password">Cambiar contraseña</a>
+        <a class="btn btn-secondary" href="/admin/user/{client_id}/edit">Editar usuario</a>
     </div>
 
     <div class="card">
@@ -575,8 +856,10 @@ def client_files(request: Request, client_id: int):
             <select name="file_type" required>
                 <option value="ACES">ACES</option>
                 <option value="PIES">PIES</option>
-                <option value="IMAGES">IMAGES</option>
-                <option value="RELEASE_NOTES">RELEASE NOTES</option>
+                <option value="IMAGES">IMAGENES</option>
+                <option value="CSV">CSV</option>
+                <option value="EXCEL">EXCEL</option>
+                <option value="RELEASE_NOTES">NOTAS</option>
                 <option value="OTHER">OTHER</option>
             </select>
 
